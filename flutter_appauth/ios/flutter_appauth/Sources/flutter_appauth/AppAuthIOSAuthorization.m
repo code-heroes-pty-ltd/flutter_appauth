@@ -69,12 +69,49 @@
     id<OIDExternalUserAgent> agent =
         [self userAgentWithViewController:rootViewController
                         externalUserAgent:externalUserAgent];
+
+    __block bool answered = false;
+    NSOperationQueue *mainQueue = [NSOperationQueue mainQueue];
+    NSNotificationCenter * __weak center = [NSNotificationCenter defaultCenter];
+    id <NSObject> token = [center addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                      object:nil
+                                                       queue:mainQueue
+                                                  usingBlock:^(NSNotification *note) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIViewController *rootViewController = [UIApplication sharedApplication].keyWindow.rootViewController;
+            UIViewController *presentedViewController = rootViewController.presentedViewController;
+
+            // If the presentedViewController is nil at this point, it means the web browser has closed and the user has not completed
+            // the authentication flow. This happens if the app is directed away (screen locked, siri navigated)
+            if (presentedViewController == nil && answered == false) {
+                answered = true;
+                NSError *error = [NSError errorWithDomain:@"org.openid.appauth.general"
+                                                     code:OIDErrorCodeUserCanceledAuthorizationFlow
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"System Cancelled"}];
+                [FlutterAppAuth
+                    finishWithError:@"authorize_cancelled"
+                            message:
+                                [FlutterAppAuth
+                                    formatMessageWithError:
+                                        AUTHORIZE_ERROR_MESSAGE_FORMAT
+                                                     error:error]
+                             result:result
+                              error:error];
+            }
+        });
+        [center removeObserver:token];
+    }];
+
     return [OIDAuthorizationService
         presentAuthorizationRequest:request
                   externalUserAgent:agent
                            callback:^(OIDAuthorizationResponse
                                           *_Nullable authorizationResponse,
                                       NSError *_Nullable error) {
+                             if (answered == true){
+                                 return;
+                             }
+                             answered = true;
                              if (authorizationResponse) {
                                NSMutableDictionary *processedResponse =
                                    [[NSMutableDictionary alloc] init];
